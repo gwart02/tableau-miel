@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Le miel de la vie – Tableau en réalité augmentée</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: Georgia, serif; }
+  #start {
+    position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 18px; padding: 24px; text-align: center;
+    background: linear-gradient(160deg, #f6d9a8, #e8a95a); color: #4a2c0a;
+  }
+  #start h1 { font-size: 26px; margin: 0; }
+  #start p { margin: 0; font-size: 17px; max-width: 320px; }
+  #start button {
+    font-size: 20px; padding: 14px 32px; border: none; border-radius: 30px;
+    background: #4a2c0a; color: #fff; cursor: pointer;
+  }
+  #start button:disabled { opacity: .55; cursor: default; }
+  #status { font-size: 15px; }
+  #err { color: #900; font-size: 15px; display: none; }
+  #detail {
+    display: none; text-align: left; font-size: 12px; color: #4a2c0a; background: rgba(255,255,255,.55);
+    padding: 10px; border-radius: 10px; max-width: 320px; white-space: pre-wrap; word-break: break-word; margin: 0;
+  }
+  #hint {
+    position: fixed; left: 0; right: 0; bottom: 28px; z-index: 5; text-align: center;
+    color: #fff; font-size: 17px; text-shadow: 0 1px 4px #000; display: none; padding: 0 20px;
+  }
+  #holder { position: fixed; inset: 0; }
+</style>
+</head>
+<body>
+
+<div id="start">
+  <h1>Le miel de la vie</h1>
+  <p>Pointez la caméra de votre téléphone vers le tableau pour le voir s'animer.</p>
+  <button id="startBtn" disabled>Chargement…</button>
+  <p id="status">Préparation des outils…</p>
+  <p id="err"></p>
+  <pre id="detail"></pre>
+</div>
+<div id="hint">Pointez la caméra vers le tableau 📷<br>(son activé)</div>
+<div id="holder"></div>
+
+<script>
+  // Chaque bibliothèque est cherchée sur plusieurs serveurs, l'un après l'autre.
+  const SOURCES = {
+    aframe: [
+      'https://cdn.jsdelivr.net/npm/aframe@1.5.0/dist/aframe.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/aframe/1.5.0/aframe.min.js',
+      'https://aframe.io/releases/1.5.0/aframe.min.js',
+      'https://unpkg.com/aframe@1.5.0/dist/aframe.min.js',
+      'https://fastly.jsdelivr.net/npm/aframe@1.5.0/dist/aframe.min.js'
+    ],
+    mindar: [
+      'https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js',
+      'https://unpkg.com/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js',
+      'https://fastly.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js',
+      'https://gcore.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js'
+    ]
+  };
+
+  const startBtn = document.getElementById('startBtn');
+  const statusEl = document.getElementById('status');
+  const startScreen = document.getElementById('start');
+  const hint = document.getElementById('hint');
+  const err = document.getElementById('err');
+  const detail = document.getElementById('detail');
+  const log = [];
+
+  function loadScript(url, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      const t = setTimeout(() => { s.remove(); reject(new Error('délai dépassé')); }, timeoutMs);
+      s.onload = () => { clearTimeout(t); resolve(); };
+      s.onerror = () => { clearTimeout(t); s.remove(); reject(new Error('bloqué')); };
+      s.src = url;
+      document.head.appendChild(s);
+    });
+  }
+
+  async function loadFirst(name, check) {
+    if (check()) return true;
+    for (const url of SOURCES[name]) {
+      const host = url.split('/')[2];
+      try {
+        await loadScript(url, 20000);
+        if (check()) { log.push('OK ' + name + ' : ' + host); return true; }
+        log.push('?? ' + name + ' : ' + host + ' (chargé mais inutilisable)');
+      } catch (e) {
+        log.push('NON ' + name + ' : ' + host + ' (' + e.message + ')');
+      }
+    }
+    return false;
+  }
+
+  let libsPromise = null;
+  function loadLibs() {
+    if (!libsPromise) {
+      libsPromise = (async () => {
+        const a = await loadFirst('aframe', () => !!window.AFRAME);
+        if (!a) return false;
+        return await loadFirst('mindar', () => !!(window.AFRAME && AFRAME.systems && AFRAME.systems['mindar-image-system']));
+      })();
+    }
+    return libsPromise;
+  }
+
+  function showDetail(extra) {
+    detail.textContent = log.concat(extra ? [extra] : []).join('\n');
+    detail.style.display = 'block';
+  }
+
+  async function prepare() {
+    startBtn.disabled = true; startBtn.textContent = 'Chargement…';
+    statusEl.textContent = 'Préparation des outils…';
+    err.style.display = 'none'; detail.style.display = 'none';
+    libsPromise = null; log.length = 0;
+    const ok = await loadLibs();
+    if (ok) {
+      statusEl.textContent = '';
+      startBtn.disabled = false; startBtn.textContent = 'Commencer';
+    } else {
+      statusEl.textContent = '';
+      err.style.display = 'block';
+      err.textContent = "Impossible de charger les outils de réalité augmentée. Essayez avec une autre connexion (Wi-Fi ou données mobiles). Détail :";
+      showDetail();
+      startBtn.disabled = false; startBtn.textContent = 'Réessayer';
+      startBtn.dataset.retry = '1';
+    }
+  }
+
+  function buildScene() {
+    document.getElementById('holder').innerHTML =
+      '<a-scene mindar-image="imageTargetSrc: ./targets.mind; autoStart: false; uiLoading: no; uiScanning: no; uiError: no;"' +
+      ' color-space="sRGB" renderer="colorManagement: true, physicallyCorrectLights"' +
+      ' vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">' +
+      '<a-assets><video id="vid" src="./video.mp4" preload="auto" loop playsinline webkit-playsinline></video></a-assets>' +
+      '<a-camera position="0 0 0" look-controls="enabled: false"></a-camera>' +
+      '<a-entity id="target" mindar-image-target="targetIndex: 0">' +
+      '<a-video src="#vid" width="1" height="1.4286" position="0 0 0"></a-video>' +
+      '</a-entity></a-scene>';
+    return document.querySelector('a-scene');
+  }
+
+  startBtn.addEventListener('click', async () => {
+    if (startBtn.dataset.retry === '1') { startBtn.dataset.retry = ''; return prepare(); }
+    err.style.display = 'none'; detail.style.display = 'none';
+    startBtn.disabled = true;
+    try {
+      const sceneEl = buildScene();
+      const video = document.getElementById('vid');
+      await new Promise(r => sceneEl.hasLoaded ? r() : sceneEl.addEventListener('loaded', r, { once: true }));
+      // Débloque le son (le clic est nécessaire) ; sans gravité si ça échoue
+      try { await video.play(); video.pause(); video.currentTime = 0; } catch (e) {}
+      await sceneEl.systems['mindar-image-system'].start();
+      startScreen.style.display = 'none';
+      hint.style.display = 'block';
+      const target = document.getElementById('target');
+      target.addEventListener('targetFound', () => { hint.style.display = 'none'; video.play(); });
+      target.addEventListener('targetLost', () => { hint.style.display = 'block'; video.pause(); });
+    } catch (e) {
+      const msg = String((e && ((e.name ? e.name + ': ' : '') + (e.message || ''))) || e);
+      err.style.display = 'block';
+      if (/NotAllowed|Permission|Denied/i.test(msg)) {
+        err.textContent = "Caméra refusée. Autorisez la caméra dans votre navigateur, puis réessayez.";
+      } else {
+        err.textContent = "Le démarrage a échoué. Voici le détail (à envoyer en capture) :";
+      }
+      showDetail('Erreur : ' + msg);
+      startBtn.disabled = false;
+      document.getElementById('holder').innerHTML = '';
+    }
+  });
+
+  prepare();
+</script>
+</body>
+</html>
