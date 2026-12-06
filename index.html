@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Le miel de la vie – Tableau animé</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: Georgia, serif; }
+  #start {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; padding: 24px; text-align: center;
+    background: linear-gradient(160deg, #f6d9a8, #e8a95a); color: #4a2c0a; overflow-y: auto;
+  }
+  #start h1 { font-size: 26px; margin: 0 0 14px 0; }
+  #start p { margin: 0 0 14px 0; font-size: 17px; max-width: 320px; }
+  .btn {
+    display: block; font-size: 19px; padding: 14px 26px; border: none; border-radius: 30px;
+    margin: 6px 0; min-width: 260px; cursor: pointer; font-family: Georgia, serif;
+  }
+  #arBtn { background: #4a2c0a; color: #fff; }
+  #simpleBtn { background: transparent; color: #4a2c0a; border: 2px solid #4a2c0a; }
+  .btn:disabled { opacity: .55; cursor: default; }
+  #status { font-size: 15px; margin: 10px 0 0 0; min-height: 18px; }
+  #err { color: #8a0000; font-size: 15px; display: none; max-width: 320px; margin: 10px 0 0 0; }
+  #detail {
+    display: none; text-align: left; font-size: 12px; color: #4a2c0a; background: rgba(255,255,255,.55);
+    padding: 10px; border-radius: 10px; max-width: 320px; white-space: pre-wrap; word-break: break-word; margin: 10px 0 0 0;
+  }
+  #hint {
+    position: fixed; left: 0; right: 0; bottom: 28px; z-index: 5; text-align: center;
+    color: #fff; font-size: 17px; text-shadow: 0 1px 4px #000; display: none; padding: 0 20px;
+  }
+  #holder { position: fixed; top: 0; left: 0; right: 0; bottom: 0; }
+  /* La même vidéo sert à la réalité augmentée (cachée) et au mode simple (plein écran) */
+  #vid.hidden { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; left: 0; top: 0; }
+  #vid.simple {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 20;
+    background: #000; object-fit: contain; opacity: 1; pointer-events: auto;
+  }
+  #back {
+    display: none; position: fixed; top: 14px; left: 14px; z-index: 30; padding: 10px 18px;
+    border: none; border-radius: 22px; background: rgba(0,0,0,.6); color: #fff; font-size: 16px;
+    font-family: Georgia, serif;
+  }
+</style>
+</head>
+<body>
+
+<video id="vid" class="hidden" src="./video.mp4" preload="auto" loop playsinline webkit-playsinline></video>
+<button id="back">← Retour</button>
+
+<div id="start">
+  <h1>Le miel de la vie</h1>
+  <p>Pointez la caméra de votre téléphone vers le tableau pour le voir s'animer.</p>
+  <button id="arBtn" class="btn">📷 Réalité augmentée</button>
+  <button id="simpleBtn" class="btn">▶ Voir l'animation (sans caméra)</button>
+  <p id="status"></p>
+  <p id="err"></p>
+  <pre id="detail"></pre>
+</div>
+<div id="hint">Pointez la caméra vers le tableau 📷<br>(son activé)</div>
+<div id="holder"></div>
+
+<noscript><p style="color:#fff;padding:20px">Cette page a besoin de JavaScript.</p></noscript>
+
+<script>
+  // Chaque bibliothèque est cherchée sur plusieurs serveurs, l'un après l'autre.
+  var SOURCES = {
+    aframe: [
+      'https://cdn.jsdelivr.net/npm/aframe@1.5.0/dist/aframe.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/aframe/1.5.0/aframe.min.js',
+      'https://aframe.io/releases/1.5.0/aframe.min.js',
+      'https://unpkg.com/aframe@1.5.0/dist/aframe.min.js',
+      'https://fastly.jsdelivr.net/npm/aframe@1.5.0/dist/aframe.min.js'
+    ],
+    mindar: [
+      'https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js',
+      'https://unpkg.com/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js',
+      'https://fastly.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js',
+      'https://gcore.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js'
+    ]
+  };
+
+  var video = document.getElementById('vid');
+  var arBtn = document.getElementById('arBtn');
+  var simpleBtn = document.getElementById('simpleBtn');
+  var backBtn = document.getElementById('back');
+  var statusEl = document.getElementById('status');
+  var startScreen = document.getElementById('start');
+  var hint = document.getElementById('hint');
+  var err = document.getElementById('err');
+  var detail = document.getElementById('detail');
+  var log = [];
+  var inSimple = false;
+
+  function hasCamera() {
+    return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  }
+  function hasWebGL() {
+    try {
+      var c = document.createElement('canvas');
+      return !!(window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')));
+    } catch (e) { return false; }
+  }
+
+  function loadScript(url, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      var t = setTimeout(function () { s.remove(); reject(new Error('délai dépassé')); }, timeoutMs);
+      s.onload = function () { clearTimeout(t); resolve(); };
+      s.onerror = function () { clearTimeout(t); s.remove(); reject(new Error('bloqué')); };
+      s.src = url;
+      document.head.appendChild(s);
+    });
+  }
+
+  async function loadFirst(name, check) {
+    if (check()) return true;
+    for (var i = 0; i < SOURCES[name].length; i++) {
+      var url = SOURCES[name][i];
+      var host = url.split('/')[2];
+      try {
+        await loadScript(url, 20000);
+        if (check()) { log.push('OK ' + name + ' : ' + host); return true; }
+        log.push('?? ' + name + ' : ' + host + ' (inutilisable)');
+      } catch (e) {
+        log.push('NON ' + name + ' : ' + host + ' (' + e.message + ')');
+      }
+    }
+    return false;
+  }
+
+  var libsPromise = null;
+  function loadLibs() {
+    if (!libsPromise) {
+      libsPromise = (async function () {
+        var a = await loadFirst('aframe', function () { return !!window.AFRAME; });
+        if (!a) return false;
+        return await loadFirst('mindar', function () {
+          return !!(window.AFRAME && AFRAME.systems && AFRAME.systems['mindar-image-system']);
+        });
+      })();
+    }
+    return libsPromise;
+  }
+
+  function showError(text, extra) {
+    err.style.display = 'block';
+    err.textContent = text;
+    var lines = log.slice();
+    if (extra) lines.push(extra);
+    if (lines.length) { detail.textContent = lines.join('\n'); detail.style.display = 'block'; }
+  }
+  function clearError() {
+    err.style.display = 'none'; detail.style.display = 'none'; statusEl.textContent = '';
+  }
+
+  // ---------- Mode simple : la vidéo en plein écran, sans caméra ----------
+  function startSimple() {
+    clearError();
+    inSimple = true;
+    video.className = 'simple';
+    video.controls = true;
+    video.muted = false;
+    video.currentTime = 0;
+    var p = video.play();
+    if (p && p.catch) p.catch(function () { /* l'utilisateur peut appuyer sur lecture */ });
+    backBtn.style.display = 'block';
+  }
+  simpleBtn.addEventListener('click', startSimple);
+  backBtn.addEventListener('click', function () {
+    inSimple = false;
+    video.pause();
+    video.controls = false;
+    video.className = 'hidden';
+    backBtn.style.display = 'none';
+  });
+
+  // ---------- Mode réalité augmentée ----------
+  function unlockVideo() {
+    // Appelé directement dans le clic : autorise ensuite la lecture avec le son
+    try {
+      video.muted = false;
+      var p = video.play();
+      if (p && p.then) p.then(function () {
+        if (!inSimple) { video.pause(); video.currentTime = 0; }
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
+  function buildScene() {
+    document.getElementById('holder').innerHTML =
+      '<a-scene mindar-image="imageTargetSrc: ./targets.mind; autoStart: false; uiLoading: no; uiScanning: no; uiError: no;"' +
+      ' color-space="sRGB" renderer="colorManagement: true, physicallyCorrectLights"' +
+      ' vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">' +
+      '<a-camera position="0 0 0" look-controls="enabled: false"></a-camera>' +
+      '<a-entity id="target" mindar-image-target="targetIndex: 0">' +
+      '<a-video src="#vid" width="1" height="1.4286" position="0 0 0"></a-video>' +
+      '</a-entity></a-scene>';
+    return document.querySelector('a-scene');
+  }
+
+  arBtn.addEventListener('click', async function () {
+    clearError();
+    unlockVideo();
+    arBtn.disabled = true; simpleBtn.disabled = true;
+    arBtn.textContent = 'Chargement…';
+    statusEl.textContent = 'Préparation de la réalité augmentée…';
+    try {
+      var ok = await loadLibs();
+      if (!ok) {
+        libsPromise = null;
+        showError("Les outils de réalité augmentée n'ont pas pu se charger sur cette connexion. Vous pouvez réessayer, ou voir l'animation sans caméra.");
+        return;
+      }
+      var sceneEl = buildScene();
+      await new Promise(function (r) {
+        if (sceneEl.hasLoaded) r(); else sceneEl.addEventListener('loaded', r, { once: true });
+      });
+      await sceneEl.systems['mindar-image-system'].start();
+      startScreen.style.display = 'none';
+      hint.style.display = 'block';
+      var target = document.getElementById('target');
+      target.addEventListener('targetFound', function () { hint.style.display = 'none'; video.play(); });
+      target.addEventListener('targetLost', function () { hint.style.display = 'block'; video.pause(); });
+    } catch (e) {
+      var msg = String((e && ((e.name ? e.name + ': ' : '') + (e.message || ''))) || e);
+      document.getElementById('holder').innerHTML = '';
+      if (/NotAllowed|Permission|Denied/i.test(msg)) {
+        showError("Caméra refusée. Autorisez la caméra dans votre navigateur puis réessayez. Si la page est ouverte depuis WhatsApp ou Facebook, ouvrez-la plutôt dans Chrome ou Safari.");
+      } else {
+        showError("La réalité augmentée n'a pas pu démarrer (si la page est ouverte depuis WhatsApp ou Facebook, ouvrez-la plutôt dans Chrome ou Safari). Vous pouvez voir l'animation sans caméra.", 'Erreur : ' + msg);
+      }
+    } finally {
+      arBtn.disabled = false; simpleBtn.disabled = false;
+      arBtn.textContent = '📷 Réalité augmentée';
+      statusEl.textContent = '';
+    }
+  });
+
+  // Si le téléphone ne sait pas utiliser la caméra ou WebGL, on propose seulement le mode simple
+  if (!hasCamera() || !hasWebGL()) {
+    arBtn.style.display = 'none';
+    statusEl.textContent = "Ce téléphone ne permet pas la réalité augmentée : voici l'animation en vidéo.";
+  }
+</script>
+</body>
+</html>
